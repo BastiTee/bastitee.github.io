@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Basic Forms in Perspective</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f1ea; }
+  body {
+    display: flex; height: 100dvh;
+    font: 13px/1.4 system-ui, sans-serif; color: #3d3428;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Palette: forms to add, then the drag-mode switch. A column on the left, a row on top on phones. */
+  #palette {
+    flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 8px;
+    background: #ebe6db; border-right: 1px solid #d8d1c2;
+  }
+  #palette button {
+    width: 52px; height: 52px; padding: 0; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; cursor: pointer; font: inherit; color: inherit;
+  }
+  #palette button:hover { background: #f4f1ea; border-color: #d8d1c2; }
+  #palette button:active { background: #e2dccf; }
+  #palette button canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+  /* "Light" opens the light panel; it toggles like the drag modes below it. */
+  #palette #light { flex: none; height: 40px; margin-top: auto; font-size: 11px; }
+  #palette #light[aria-pressed=true] { background: #3d3428; border-color: #3d3428; color: #f4f1ea; }
+  #modes { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+
+  /* Light panel: a big light ball, where the form panel goes (right side; bottom sheet on phones).
+     Drag the highlight; the ring around the ball means light from behind. */
+  #lightsheet {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 240px; z-index: 1; box-sizing: border-box;
+    padding: 14px 16px; background: #ebe6db; border-left: 1px solid #d8d1c2;
+  }
+  #lightsheet[hidden] { display: none; }
+  #lightsheet header { display: flex; align-items: center; justify-content: space-between; }
+  #lightsheet h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  #lightsheet canvas {
+    display: block; width: 208px; height: 208px; margin: 8px auto;
+    cursor: grab; touch-action: none;
+  }
+  #lightsheet p { margin: 0; text-align: center; color: #8a7d6a; font-size: 12px; }
+  #lightsheet button {
+    font: inherit; color: inherit; background: #f4f1ea; border: 1px solid #d8d1c2; border-radius: 6px;
+  }
+  #lightsheet button.close { width: 32px; height: 32px; padding: 0; font-size: 20px; background: transparent; border-color: transparent; }
+  #lightsheet label.check {
+    display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; cursor: pointer;
+  }
+  #lightsheet label.check input { width: 16px; height: 16px; margin: 0; accent-color: #3d3428; cursor: pointer; }
+  #lightsheet button.reset { display: block; margin: 10px auto 0; padding: 10px 16px; }
+  #modes button { height: 40px; font-size: 11px; }
+  #modes button[aria-pressed=true] { background: #3d3428; border-color: #3d3428; color: #f4f1ea; }
+
+  /* Trackball guide while rotating: drag inside the circle to tumble, around its rim to spin. */
+  #ball {
+    position: fixed; border: 1px dashed rgb(61 52 40 / 0.45); border-radius: 50%;
+    pointer-events: none; transform: translate(-50%, -50%);
+  }
+  #ball[hidden] { display: none; }
+
+  #canvas { display: block; flex: 1; min-width: 0; min-height: 0; height: 100%; touch-action: none; }
+
+  /* Parameter panel: overlays the canvas on the right so opening it doesn't shift the view. */
+  #panel {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 240px; box-sizing: border-box;
+    padding: 14px 16px; overflow-y: auto; overscroll-behavior: contain;
+    background: #ebe6db; border-left: 1px solid #d8d1c2;
+  }
+  #panel[hidden] { display: none; }
+  #panel header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  #panel h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  #panel h3 { margin: 16px 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #8a7d6a; }
+  #panel label { display: grid; grid-template-columns: 58px 1fr 34px; align-items: center; gap: 8px; margin: 4px 0; }
+  #panel input[type=range] { width: 100%; margin: 0; accent-color: #c47854; }
+  #panel output { text-align: right; font-variant-numeric: tabular-nums; color: #6b604f; }
+  #panel button {
+    display: block; width: 100%; margin-top: 10px; padding: 6px 8px;
+    font: inherit; color: inherit; background: #f4f1ea;
+    border: 1px solid #d8d1c2; border-radius: 6px; cursor: pointer;
+  }
+  #panel button:hover { background: #fff; }
+  #panel button.remove { margin-top: 24px; color: #9a3b2a; }
+  #panel button.close {
+    width: 28px; height: 28px; margin: 0; padding: 0; font-size: 18px; line-height: 1;
+    background: transparent; border-color: transparent;
+  }
+
+  /* Color: a swatch showing the current color, opening the native color picker. */
+  .swatch {
+    position: relative; display: block; width: 100%; height: 32px; border-radius: 6px; cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.12);
+  }
+  .swatch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+
+  /* Phones: palette as a top row, panel as a bottom sheet, bigger touch targets. */
+  @media (max-width: 700px) {
+    body { flex-direction: column; }
+    #palette {
+      flex-direction: row; align-items: center; gap: 3px; overflow-x: auto; padding: 6px;
+      border-right: 0; border-bottom: 1px solid #d8d1c2;
+    }
+    #palette button { width: 36px; height: 36px; flex: none; }
+    #palette #light { width: 40px; height: 36px; margin: 0 0 0 auto; }
+    #lightsheet {
+      top: auto; left: 0; width: auto;
+      padding-bottom: calc(14px + env(safe-area-inset-bottom));
+      border-left: 0; border-top: 1px solid #d8d1c2; border-radius: 14px 14px 0 0;
+      box-shadow: 0 -4px 16px rgb(0 0 0 / 0.08);
+    }
+    #lightsheet canvas { width: min(240px, 62vw); height: min(240px, 62vw); margin: 4px auto; }
+    #modes { flex-direction: row; margin: 0 0 0 6px; }
+    #modes button { width: 40px; height: 36px; }
+    #panel {
+      top: auto; left: 0; width: auto; max-height: 42dvh;
+      border-left: 0; border-top: 1px solid #d8d1c2; border-radius: 14px 14px 0 0;
+      box-shadow: 0 -4px 16px rgb(0 0 0 / 0.08);
+      padding-bottom: calc(14px + env(safe-area-inset-bottom));
+    }
+    #panel label { grid-template-columns: 70px 1fr 38px; min-height: 36px; }
+    #panel button { padding: 10px 8px; }
+    .swatch { height: 40px; }
+  }
+</style>
+<script type="importmap">
+  { "imports": { "three": "/res/lib/three-0.187.0/three.module.js" } }
+</script>
+</head>
+<body>
+<nav id="palette" aria-label="Add a form"></nav>
+<canvas id="canvas"></canvas>
+<div id="ball" hidden></div>
+<aside id="panel" hidden></aside>
+
+<script type="module">
+import * as THREE from "three";
+
+// ---------- Geometry ----------
+// Unit geometries are shared and stretched per form via mesh.scale; only the cylinder, whose top
+// and bottom ellipses differ independently, gets its own geometry.
+
+const UNIT = {
+  sphere: new THREE.SphereGeometry(1, 64, 48),
+  box: new THREE.BoxGeometry(1, 1, 1),
+  cone: new THREE.ConeGeometry(1, 1, 64, 1),
+  // 4-sided cone turned 45° so its square base is 1 × 1.
+  pyramid: new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4),
+};
+
+// Cylinder of height 1 whose top and bottom are ellipses with the given X/Z radii.
+function cylinderGeometry(top, bot) {
+  const g = new THREE.CylinderGeometry(1, 1, 1, 64, 1);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const [rx, rz] = pos.getY(i) > 0 ? top : bot;
+    pos.setX(i, pos.getX(i) * rx);
+    pos.setZ(i, pos.getZ(i) * rz);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// ---------- Forms and their parameters ----------
+// Each form lists its default parameters, how to apply them to a mesh (s = overall size), the
+// slider groups shown in the panel ([key, label, min, max]) and its reset buttons.
+
+// Set the given keys to their mean, keeping the overall extent roughly the same.
+const equalize = (...groups) => p => {
+  for (const keys of groups) {
+    const m = keys.reduce((sum, k) => sum + p[k], 0) / keys.length;
+    for (const k of keys) p[k] = m;
+  }
+};
+
+function setGeometry(mesh, g) {
+  if (mesh.geometry !== g && !Object.values(UNIT).includes(mesh.geometry)) mesh.geometry.dispose();
+  mesh.geometry = g;
+}
+
+const FORMS = [
+  {
+    name: "Sphere",
+    defaults: { x: 1, y: 1, z: 1 },
+    apply: (m, p, s) => { setGeometry(m, UNIT.sphere); m.scale.set(p.x * s, p.y * s, p.z * s); },
+    groups: [{ title: "Radii", fields: [["x", "X", 0.2, 3], ["y", "Y", 0.2, 3], ["z", "Z", 0.2, 3]] }],
+    resets: [{ label: "Reset to sphere", apply: equalize(["x", "y", "z"]) }],
+  },
+  {
+    name: "Box",
+    defaults: { x: 1.5, y: 1.5, z: 1.5 },
+    apply: (m, p, s) => { setGeometry(m, UNIT.box); m.scale.set(p.x * s, p.y * s, p.z * s); },
+    groups: [{ title: "Edge lengths", fields: [["x", "X", 0.2, 5], ["y", "Y", 0.2, 5], ["z", "Z", 0.2, 5]] }],
+    resets: [{ label: "Reset to cube", apply: equalize(["x", "y", "z"]) }],
+  },
+  {
+    name: "Cylinder",
+    defaults: { h: 1.9, tx: 0.85, tz: 0.85, bx: 0.85, bz: 0.85 },
+    apply: (m, p, s) => {
+      setGeometry(m, cylinderGeometry([p.tx, p.tz], [p.bx, p.bz]));
+      m.scale.set(s, p.h * s, s);
+    },
+    groups: [
+      { title: "Height", fields: [["h", "Height", 0.2, 5]] },
+      { title: "Top ellipse", fields: [["tx", "X radius", 0.05, 2.5], ["tz", "Z radius", 0.05, 2.5]] },
+      { title: "Bottom ellipse", fields: [["bx", "X radius", 0.05, 2.5], ["bz", "Z radius", 0.05, 2.5]] },
+    ],
+    resets: [
+      { label: "Make ellipses round", apply: equalize(["tx", "tz"], ["bx", "bz"]) },
+      { label: "Reset to straight cylinder", apply: equalize(["tx", "tz", "bx", "bz"]) },
+    ],
+  },
+  {
+    name: "Pyramid",
+    flat: true,
+    defaults: { x: 1.8, y: 1.9, z: 1.8 },
+    apply: (m, p, s) => { setGeometry(m, UNIT.pyramid); m.scale.set(p.x * s, p.y * s, p.z * s); },
+    groups: [{ title: "Dimensions", fields: [["x", "Width", 0.2, 5], ["y", "Height", 0.2, 5], ["z", "Depth", 0.2, 5]] }],
+    resets: [{ label: "Make base square", apply: equalize(["x", "z"]) }],
+  },
+  {
+    name: "Cone",
+    defaults: { h: 2, x: 0.95, z: 0.95 },
+    apply: (m, p, s) => { setGeometry(m, UNIT.cone); m.scale.set(p.x * s, p.h * s, p.z * s); },
+    groups: [
+      { title: "Height", fields: [["h", "Height", 0.2, 5]] },
+      { title: "Base ellipse", fields: [["x", "X radius", 0.05, 2.5], ["z", "Z radius", 0.05, 2.5]] },
+    ],
+    resets: [{ label: "Make base round", apply: equalize(["x", "z"]) }],
+  },
+];
+
+// ---------- Scene ----------
+const DEFAULT_COLOR = "#c47854"; // terracotta, used for the palette icons
+
+// Each added form gets its own muted color: hues step by the golden angle so neighbors differ.
+let colorCount = 0;
+function nextColor() {
+  const hue = (0.05 + colorCount++ * 0.381966) % 1;
+  return "#" + new THREE.Color().setHSL(hue, 0.45, 0.55).getHexString();
+}
+
+// Selection outline: a slightly enlarged copy of the form showing only its back faces.
+const OUTLINE = new THREE.MeshBasicMaterial({ color: 0x3d3428, side: THREE.BackSide });
+const START_TILT = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.45, -0.6, 0)); // top visible
+const DIST = 12;          // camera distance from the plane where forms are added (z = 0)
+const MIN_ZOOM = 0.3, MAX_ZOOM = 5;
+const MAX_Z = DIST - 3;   // closest a form may come: its center stays 3 units from the camera
+const DEFAULT_LIGHT = new THREE.Vector3(-5, 8, 6).normalize(); // upper left, in front
+const NARROW = 700;       // px; below this the phone layout applies (keep in sync with the CSS)
+
+function makeScene() {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xfff6ea, 0x6b5340, 1.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.copy(DEFAULT_LIGHT).multiplyScalar(10); // shines from there towards the origin
+  // Forms shade each other; there is no ground, so nothing falls on the canvas itself.
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.radius = 3;         // soft edges
+  sun.shadow.bias = -0.0005;     // against shadow acne on the casting surface itself
+  sun.shadow.normalBias = 0.02;
+  scene.add(sun, sun.target);
+  scene.userData.sun = sun;
+  return scene;
+}
+
+const scene = makeScene();
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+camera.position.set(0, 0, DIST);
+
+const canvas = document.getElementById("canvas");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+
+const shapes = [];   // starts empty; forms are added from the palette
+let selected = null; // the shape whose parameters the panel shows
+
+function newShape(form, color = DEFAULT_COLOR) {
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: !!form.flat });
+  const mesh = new THREE.Mesh(UNIT.sphere, material);
+  mesh.quaternion.copy(START_TILT);
+  const outline = new THREE.Mesh(mesh.geometry, OUTLINE);
+  outline.scale.setScalar(1.04);
+  outline.visible = false;
+  mesh.add(outline);
+  mesh.castShadow = mesh.receiveShadow = true;
+  const shape = { form, params: { ...form.defaults }, size: 1, color, mesh, outline };
+  mesh.userData.shape = shape;
+  rebuild(shape);
+  return shape;
+}
+
+function rebuild(shape) {
+  shape.form.apply(shape.mesh, shape.params, shape.size);
+  shape.outline.geometry = shape.mesh.geometry;
+}
+
+// World units per screen pixel at the given depth (z).
+function unitsPerPixel(z = 0) {
+  return (2 * (camera.position.z - z) * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / canvas.clientHeight / camera.zoom;
+}
+
+// ---------- View: pan and zoom ----------
+// The camera only slides parallel to the z = 0 plane and zooms its lens, so perspective stays put.
+
+function panBy(dx, dy) {
+  const u = unitsPerPixel(0);
+  camera.position.x -= dx * u;
+  camera.position.y += dy * u;
+  render();
+}
+
+// Zoom by the given factor, keeping the point under (clientX, clientY) on the z = 0 plane in place.
+function zoomAt(clientX, clientY, factor) {
+  const rect = canvas.getBoundingClientRect();
+  const ox = clientX - rect.left - rect.width / 2, oy = clientY - rect.top - rect.height / 2;
+  const u0 = unitsPerPixel(0);
+  camera.zoom = THREE.MathUtils.clamp(camera.zoom * factor, MIN_ZOOM, MAX_ZOOM);
+  camera.updateProjectionMatrix();
+  const du = u0 - unitsPerPixel(0);
+  camera.position.x += ox * du;
+  camera.position.y -= oy * du;
+  render();
+}
+
+// Offset in pixels from the canvas center to the center of the part the panel doesn't cover.
+function freeCenterOffset() {
+  const c = canvas.getBoundingClientRect();
+  let right = c.right, bottom = c.bottom;
+  if (!panel.hidden) {
+    const p = panel.getBoundingClientRect();
+    if (p.height >= c.height - 1) right = Math.min(right, p.left); // side panel
+    else bottom = Math.min(bottom, p.top);                         // bottom sheet
+  }
+  return [(right - c.left) / 2 - c.width / 2, (bottom - c.top) / 2 - c.height / 2];
+}
+
+// Add a form in the middle of the visible area, nudged so repeated adds don't stack exactly.
+function addForm(form) {
+  const shape = newShape(form, nextColor());
+  shapes.push(shape);
+  scene.add(shape.mesh);
+  select(shape); // opens the panel first, so the free area is known
+  const k = (shapes.length - 1) % 6, u = unitsPerPixel(0), [ox, oy] = freeCenterOffset();
+  shape.mesh.position.set(
+    camera.position.x + ox * u + (k - 2.5) * 0.3,
+    camera.position.y - oy * u + (2.5 - k) * 0.15,
+    0,
+  );
+  render();
+}
+
+function removeShape(shape) {
+  shapes.splice(shapes.indexOf(shape), 1);
+  scene.remove(shape.mesh);
+  setGeometry(shape.mesh, UNIT.sphere); // disposes a cylinder's own geometry
+  shape.mesh.material.dispose();
+  select(null);
+}
+
+// Fit the sun's shadow camera tightly around all forms, so the shadow map's resolution is spent
+// where it matters. The sun sits just outside them, in the light's direction.
+function fitShadow() {
+  if (!shapes.length) return;
+  const box = new THREE.Box3();
+  for (const s of shapes) box.expandByObject(s.mesh);
+  const { center, radius } = box.getBoundingSphere(new THREE.Sphere());
+  const sun = scene.userData.sun, cam = sun.shadow.camera, r = radius + 0.1;
+  sun.target.position.copy(center);
+  sun.target.updateMatrixWorld();
+  sun.position.copy(center).addScaledVector(lightDir, r + 1);
+  Object.assign(cam, { left: -r, right: r, top: r, bottom: -r, near: 0.1, far: 2 * r + 2 });
+  cam.updateProjectionMatrix();
+}
+
+// Render at most once per frame, only when something changed.
+let pending = false;
+function render() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    fitShadow();
+    renderer.render(scene, camera);
+  });
+}
+
+function resize() {
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); // 3× phones: no visible gain
+  renderer.setSize(W, H, false);
+  // About 13 world units across at z = 0 on wide screens, 6.5 on phones (or a comparable height).
+  const across = W < NARROW ? 6.5 : 13;
+  const upp = 1 / Math.min(W / across, H / 5.5);
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan((H * upp) / 2 / DIST));
+  camera.aspect = W / H;
+  camera.updateProjectionMatrix();
+  drawLightBall(); // its size changes between the wide and the phone layout
+  render();
+}
+
+// ---------- Palette and drag modes ----------
+const palette = document.getElementById("palette");
+
+function buildPalette() {
+  // Icons are rendered once with a small offscreen renderer and copied into 2D canvases.
+  const ICON = 52, dpr = Math.max(2, window.devicePixelRatio || 1);
+  const iconRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  iconRenderer.setPixelRatio(dpr);
+  iconRenderer.setSize(ICON, ICON, false);
+  const iconScene = makeScene();
+  const iconCamera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+  iconCamera.position.set(0, 0, DIST);
+  iconCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1.45 / DIST)); // ~3 units across
+  iconCamera.updateProjectionMatrix();
+
+  for (const form of FORMS) {
+    const btn = document.createElement("button");
+    btn.title = btn.ariaLabel = `Add ${form.name.toLowerCase()}`;
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = ICON * dpr;
+    btn.append(cv);
+    btn.addEventListener("click", () => addForm(form));
+    palette.append(btn);
+
+    const { mesh } = newShape(form);
+    iconScene.add(mesh);
+    iconRenderer.render(iconScene, iconCamera);
+    iconScene.remove(mesh);
+    cv.getContext("2d").drawImage(iconRenderer.domElement, 0, 0);
+  }
+  iconRenderer.dispose();
+
+  // What a one-finger / mouse drag does. On desktop Shift and Option (Alt) still override it.
+  palette.append(buildLightButton());
+
+  const modes = document.createElement("div");
+  modes.id = "modes";
+  modes.role = "group";
+  modes.ariaLabel = "Drag mode";
+  for (const [mode, label, hint] of [["move", "Move", ""], ["rotate", "Rotate", " (or Shift + drag)"], ["depth", "Depth", " (or Option + drag)"]]) {
+    const b = Object.assign(document.createElement("button"), { textContent: label, title: label + hint });
+    b.dataset.mode = mode;
+    b.addEventListener("click", () => setMode(mode));
+    modes.append(b);
+  }
+  palette.append(modes);
+  setMode("move");
+}
+
+let mode = "move";
+function setMode(m) {
+  mode = m;
+  for (const b of palette.querySelectorAll("#modes button")) b.ariaPressed = String(b.dataset.mode === m);
+}
+
+// ---------- Light ball ----------
+// The "Light" button opens a panel with a lit sphere: drag the highlight to where the light should
+// hit. Inside the ball the light comes from the viewer's side; the ring around it (the ball's back
+// half, folded outwards) is light from behind the forms, down to straight behind at the outer
+// edge. Double-click resets.
+// The camera never rotates, so these directions are world directions.
+
+const LIGHT_BALL = 0.66; // ball radius as a fraction of the widget's half-size; the rest is the ring
+const lightDir = DEFAULT_LIGHT.clone();
+
+function setLight(dir) {
+  lightDir.copy(dir).normalize();
+  drawLightBall();
+  render();
+}
+
+// Widget position (in ball radii, y up) <-> light direction.
+function lightFromBall(x, y) {
+  const d = Math.hypot(x, y);
+  if (d <= 1) return new THREE.Vector3(x, y, Math.sqrt(1 - d * d));
+  const t = Math.min(1, (d - 1) / (1 / LIGHT_BALL - 1)); // 0 at the ball's rim, 1 at the outer edge
+  const phi = (Math.PI / 2) * (1 + t);                   // angle from the viewer direction
+  return new THREE.Vector3((x / d) * Math.sin(phi), (y / d) * Math.sin(phi), Math.cos(phi));
+}
+
+function ballFromLight(l) {
+  if (l.z >= 0) return [l.x, l.y];
+  const t = Math.acos(THREE.MathUtils.clamp(l.z, -1, 1)) / (Math.PI / 2) - 1;
+  const h = Math.hypot(l.x, l.y), d = 1 + t * (1 / LIGHT_BALL - 1);
+  return h < 1e-6 ? [0, d] : [(l.x / h) * d, (l.y / h) * d];
+}
+
+let lightCanvas, lightButton;
+
+// The big light ball; dragging on it sets the light, double-click resets.
+function lightBall() {
+  const cv = document.createElement("canvas");
+  cv.ariaLabel = "Light direction";
+  const fromEvent = e => {
+    const r = cv.getBoundingClientRect(), R = (r.width / 2) * LIGHT_BALL;
+    setLight(lightFromBall((e.clientX - r.left - r.width / 2) / R, -(e.clientY - r.top - r.height / 2) / R));
+  };
+  cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); fromEvent(e); });
+  cv.addEventListener("pointermove", e => { if (cv.hasPointerCapture(e.pointerId)) fromEvent(e); });
+  cv.addEventListener("dblclick", () => setLight(DEFAULT_LIGHT));
+  return lightCanvas = cv;
+}
+
+function buildLightButton() {
+  lightButton = button("Light", () => toggleLightSheet(), "");
+  lightButton.id = "light";
+  lightButton.title = "Light direction";
+  lightButton.ariaPressed = "false";
+  return lightButton;
+}
+
+const lightSheet = document.createElement("aside");
+lightSheet.id = "lightsheet";
+lightSheet.hidden = true;
+
+function buildLightSheet() {
+  const header = document.createElement("header");
+  const close = button("×", () => toggleLightSheet(false), "close");
+  close.ariaLabel = "Close";
+  header.append(heading("h2", "Light"), close);
+  lightSheet.append(
+    header,
+    lightBall(),
+    heading("p", "Drag the highlight. The ring around the ball is light from behind."),
+    shadowToggle(),
+    button("Reset light", () => setLight(DEFAULT_LIGHT), "reset"),
+  );
+  document.body.append(lightSheet);
+}
+
+// Whether forms cast shadows on each other (on by default).
+function shadowToggle() {
+  const label = Object.assign(document.createElement("label"), { className: "check" });
+  const input = Object.assign(document.createElement("input"), { type: "checkbox", checked: scene.userData.sun.castShadow });
+  input.addEventListener("change", () => {
+    scene.userData.sun.castShadow = input.checked; // three.js recompiles the materials as needed
+    render();
+  });
+  label.append(input, "Cast shadows");
+  return label;
+}
+
+function toggleLightSheet(open = lightSheet.hidden) {
+  lightSheet.hidden = !open;
+  lightButton.ariaPressed = String(open);
+  if (open) { select(null); drawLightBall(); } // one panel at a time
+}
+
+// Shade the ball like the scene (sky/ground fill plus the sun) and mark the light's position.
+function drawLightBall() {
+  const cv = lightCanvas;
+  if (!cv?.clientWidth) return; // hidden
+  const dpr = 2, size = Math.round(cv.clientWidth * dpr);
+  if (cv.width !== size) cv.width = cv.height = size;
+  const ctx = cv.getContext("2d"), c = size / 2, R = c * LIGHT_BALL;
+  const img = ctx.createImageData(size, size);
+  const base = [196, 120, 84]; // terracotta
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const x = (px + 0.5 - c) / R, y = -(py + 0.5 - c) / R, d2 = x * x + y * y;
+      if (d2 > 1) continue;
+      const z = Math.sqrt(1 - d2);
+      const b = 0.35 + 0.25 * y + 0.85 * Math.max(0, x * lightDir.x + y * lightDir.y + z * lightDir.z);
+      const i = (py * size + px) * 4, edge = Math.min(1, (1 - Math.sqrt(d2)) * R); // soft rim
+      for (let k = 0; k < 3; k++) img.data[i + k] = Math.min(255, base[k] * b);
+      img.data[i + 3] = 255 * edge;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Ring for light from behind, and the handle.
+  ctx.lineWidth = dpr;
+  ctx.strokeStyle = "rgb(61 52 40 / 0.25)";
+  ctx.setLineDash([2 * dpr, 2 * dpr]);
+  ctx.beginPath();
+  ctx.arc(c, c, c - dpr, 0, 2 * Math.PI);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const [hx, hy] = ballFromLight(lightDir), behind = lightDir.z < 0;
+  ctx.beginPath();
+  ctx.arc(c + hx * R, c - hy * R, 3.5 * dpr, 0, 2 * Math.PI);
+  ctx.fillStyle = behind ? "#ebe6db" : "#fff";
+  ctx.fill();
+  ctx.strokeStyle = "#3d3428";
+  ctx.lineWidth = 1.5 * dpr;
+  ctx.stroke();
+}
+
+// ---------- Parameter panel ----------
+const panel = document.getElementById("panel");
+
+function select(shape) {
+  if (shape) toggleLightSheet(false);
+  if (selected) selected.outline.visible = false;
+  selected = shape;
+  if (selected) selected.outline.visible = true;
+  buildPanel();
+  render();
+}
+
+// One labelled slider; onInput receives the new numeric value.
+function slider(label, value, min, max, onInput) {
+  const row = document.createElement("label");
+  const input = Object.assign(document.createElement("input"), { type: "range", min, max, step: 0.01, value });
+  const out = document.createElement("output");
+  out.value = value.toFixed(2);
+  input.addEventListener("input", () => {
+    out.value = (+input.value).toFixed(2);
+    onInput(+input.value);
+  });
+  row.append(label, input, out);
+  return row;
+}
+
+// A swatch opening the native color picker; updates live while picking.
+function colorPicker(shape) {
+  const swatch = Object.assign(document.createElement("label"), { className: "swatch", title: "Change color" });
+  const input = Object.assign(document.createElement("input"), { type: "color", value: shape.color, ariaLabel: "Color" });
+  swatch.style.background = shape.color;
+  input.addEventListener("input", () => {
+    shape.color = swatch.style.background = input.value;
+    shape.mesh.material.color.set(input.value);
+    render();
+  });
+  swatch.append(input);
+  return swatch;
+}
+
+function heading(tag, text) {
+  return Object.assign(document.createElement(tag), { textContent: text });
+}
+
+function button(text, onClick, className = "") {
+  const b = Object.assign(document.createElement("button"), { textContent: text, className });
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function buildPanel() {
+  panel.replaceChildren();
+  panel.hidden = !selected;
+  if (!selected) return;
+  const shape = selected, { form, params } = shape;
+  const update = () => { rebuild(shape); render(); };
+
+  const header = document.createElement("header");
+  const close = button("×", () => select(null), "close");
+  close.ariaLabel = "Close";
+  header.append(heading("h2", form.name), close);
+  panel.append(header);
+
+  panel.append(heading("h3", "Color"), colorPicker(shape));
+  panel.append(heading("h3", "Size"));
+  panel.append(slider("Scale", shape.size, 0.2, 3, v => { shape.size = v; update(); }));
+
+  for (const group of form.groups) {
+    panel.append(heading("h3", group.title));
+    for (const [key, label, min, max] of group.fields) {
+      panel.append(slider(label, params[key], min, max, v => { params[key] = v; update(); }));
+    }
+  }
+  for (const reset of form.resets) {
+    panel.append(button(reset.label, () => { reset.apply(params); update(); buildPanel(); }));
+  }
+  panel.append(button("Reset rotation", () => { shape.mesh.quaternion.copy(START_TILT); render(); }));
+  panel.append(button("Remove form", () => removeShape(shape), "remove"));
+}
+
+// ---------- Interaction ----------
+// Tap/click a form to select it and drag it according to the mode (Move / Rotate / Depth).
+// On desktop Shift + drag rotates and Option (Alt) + drag changes depth in any mode.
+// Dragging empty space pans the view; tapping it deselects. The mouse wheel zooms, and on touch
+// screens two fingers pan and pinch-zoom (ending any form drag the first finger started).
+
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+
+// The frontmost form under the given client position, or null.
+function pick(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.intersectObjects(shapes.map(s => s.mesh), false)[0];
+  return hit ? hit.object.userData.shape : null;
+}
+
+// ---------- Trackball rotation ----------
+// The form sits inside a virtual ball centered on it. Dragging grabs the ball's surface at the
+// pointer and turns it so that point follows the pointer: left/right and up/down tumble the form
+// about the screen's axes, and dragging around the rim (outside the circle) spins it about the
+// axis pointing at the viewer. Together that reaches any orientation.
+
+const ball = document.getElementById("ball");
+
+// Screen center and radius (px) of the ball around a form, fixed for the whole drag.
+function trackball(mesh) {
+  const rect = canvas.getBoundingClientRect();
+  const v = mesh.position.clone().project(camera);
+  const g = mesh.geometry;
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  const radius = g.boundingSphere.radius * Math.max(mesh.scale.x, mesh.scale.y, mesh.scale.z);
+  return {
+    x: rect.left + ((v.x + 1) / 2) * rect.width,
+    y: rect.top + ((1 - v.y) / 2) * rect.height,
+    r: Math.max(40, radius / unitsPerPixel(mesh.position.z)),
+  };
+}
+
+// The point on the unit ball under a screen position; outside the circle it lies on the rim.
+function ballPoint(b, clientX, clientY) {
+  const p = new THREE.Vector3((clientX - b.x) / b.r, -(clientY - b.y) / b.r, 0);
+  const d2 = p.x * p.x + p.y * p.y;
+  if (d2 <= 1) p.z = Math.sqrt(1 - d2);
+  else p.normalize();
+  return p;
+}
+
+function showBall(b) {
+  ball.hidden = !b;
+  if (!b) return;
+  Object.assign(ball.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${2 * b.r}px`, height: `${2 * b.r}px` });
+}
+
+const dragMode = e => e.altKey ? "depth" : e.shiftKey ? "rotate" : mode;
+
+const pointers = new Map(); // pointerId -> { x, y } of every pointer down on the canvas
+let dragging = null;        // { shape, id, x, y } for a form; shape is null when panning
+let pinch = null;           // { cx, cy, dist } of the first two pointers while pinching
+
+function pinchState() {
+  const [a, b] = pointers.values();
+  return { cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+}
+
+canvas.addEventListener("pointerdown", e => {
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  canvas.setPointerCapture(e.pointerId);
+  if (pointers.size === 2) { dragging = null; pinch = pinchState(); showBall(null); return; }
+  if (pointers.size > 1) return;
+  const shape = pick(e.clientX, e.clientY);
+  if (shape && shape !== selected) select(shape);
+  dragging = { shape, id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY };
+  updateCursor(e);
+});
+
+canvas.addEventListener("pointermove", e => {
+  const p = pointers.get(e.pointerId);
+  if (!p) { updateCursor(e); return; }
+  p.x = e.clientX;
+  p.y = e.clientY;
+  if (pinch) {
+    const next = pinchState();
+    panBy(next.cx - pinch.cx, next.cy - pinch.cy);
+    zoomAt(next.cx, next.cy, next.dist / pinch.dist);
+    pinch = next;
+    return;
+  }
+  if (!dragging || e.pointerId !== dragging.id) return;
+  const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
+  const [px, py] = [dragging.x, dragging.y];
+  dragging.x = e.clientX;
+  dragging.y = e.clientY;
+  if (!dragging.shape) { panBy(dx, dy); updateCursor(e); return; }
+  const { mesh } = dragging.shape;
+  const u = unitsPerPixel(mesh.position.z), m = dragMode(e);
+  if (m !== "rotate") { dragging.ball = null; showBall(null); } // e.g. Shift released mid-drag
+  switch (m) {
+    case "depth": // dragging up pushes the form away, down pulls it closer
+      mesh.position.z = Math.min(MAX_Z, mesh.position.z + dy * u * 2);
+      break;
+    case "rotate": {
+      // The camera never rotates, so screen axes are world axes.
+      dragging.ball ??= trackball(mesh);
+      showBall(dragging.ball);
+      const turn = new THREE.Quaternion().setFromUnitVectors(
+        ballPoint(dragging.ball, px, py), ballPoint(dragging.ball, e.clientX, e.clientY));
+      mesh.quaternion.premultiply(turn);
+      break;
+    }
+    default: // move in the plane facing the camera, so the form stays under the pointer
+      mesh.position.x += dx * u;
+      mesh.position.y -= dy * u;
+  }
+  updateCursor(e);
+  render();
+});
+
+const stop = e => {
+  if (!pointers.delete(e.pointerId)) return;
+  if (pinch) {
+    // Lifting one of two fingers ends the gesture; the remaining finger does nothing until lifted.
+    pinch = pointers.size >= 2 ? pinchState() : null;
+  } else if (dragging && e.pointerId === dragging.id) {
+    // A tap on empty space (barely moved) deselects.
+    const tap = Math.hypot(e.clientX - dragging.x0, e.clientY - dragging.y0) < 5;
+    if (!dragging.shape && tap && e.type === "pointerup") { select(null); toggleLightSheet(false); }
+    dragging = null;
+  }
+  showBall(null);
+  updateCursor(e);
+};
+canvas.addEventListener("pointerup", stop);
+canvas.addEventListener("pointercancel", stop);
+
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  // Trackpad pinch arrives as Ctrl + wheel with small deltas, so it gets a stronger factor.
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  zoomAt(e.clientX, e.clientY, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)));
+}, { passive: false });
+
+function updateCursor(e) {
+  if (e.pointerType === "touch") return;
+  if (dragging && !dragging.shape) { canvas.style.cursor = "grabbing"; return; }
+  const over = dragging || pick(e.clientX, e.clientY);
+  const m = dragMode(e);
+  canvas.style.cursor = !over ? "default" : m === "depth" ? "ns-resize" : m === "rotate" ? "alias" : dragging ? "grabbing" : "grab";
+}
+
+// Delete / Backspace removes the selected form; Escape deselects. Ignored while the panel has focus.
+window.addEventListener("keydown", e => {
+  if (!selected || e.target.closest?.("#panel")) return;
+  if (e.key === "Delete" || e.key === "Backspace") removeShape(selected);
+  else if (e.key === "Escape") select(null);
+});
+
+window.addEventListener("resize", resize);
+
+buildPalette();
+buildLightSheet();
+resize();
+</script>
+</body>
+</html>
